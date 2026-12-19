@@ -1,4 +1,37 @@
 services:
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    container_name: ecom-auth
+    env_file: .env
+    ports:
+      - "${AUTH_PORT:-8001}:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: ecom-gateway
+    env_file: .env
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    networks:
+      - frontend-net
+      - backend-net
+
   postgres:
     image: postgres:16-alpine
     container_name: ecom-postgres
@@ -81,21 +114,6 @@ services:
       timeout: 5s
       retries: 5
 
-  # Dev 1 ki auth-service ready hone par is block ko uncomment karein:
-  # auth-service:
-  #   build:
-  #     context: .
-  #     dockerfile: services/auth-service/Dockerfile
-  #   env_file: .env
-  #   ports:
-  #     - "${AUTH_PORT}:8001"
-  #   depends_on:
-  #     postgres:
-  #       condition: service_healthy
-  #     consul:
-  #       condition: service_healthy
-  #   networks:
-  #     - backend-net
 
 networks:
   frontend-net:
