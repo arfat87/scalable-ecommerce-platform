@@ -1,0 +1,35 @@
+{
+  "order.created": {
+    "eventId": "uuid",
+    "correlationId": "uuid",
+    "timestamp": "ISO-8601",
+    "data": {
+      "orderId": "uuid",
+      "userId": "uuid",
+      "totalAmount": 1499.00,
+      "currency": "INR",
+      "items": [{ "productId": "string", "quantity": 2, "unitPrice": 749.50 }]
+    }
+  },
+  "payment.succeeded": {
+    "eventId": "uuid",
+    "correlationId": "uuid",
+    "timestamp": "ISO-8601",
+    "data": {
+      "paymentId": "uuid",
+      "orderId": "uuid",
+      "userId": "uuid",
+      "amount": 1499.00
+    }
+  },
+  "payment.failed": {
+    "eventId": "uuid",
+    "correlationId": "uuid",
+    "timestamp": "ISO-8601",
+    "data": {
+      "orderId": "uuid",
+      "reason": "string",
+      "items": [{ "productId": "string", "quantity": 2 }]
+    }
+  }
+}
