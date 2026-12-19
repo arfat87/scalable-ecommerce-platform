@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package inventory;
+
+service InventoryService {
+  rpc CheckStock (StockRequest) returns (StockResponse);
+  rpc ReserveStock (ReserveRequest) returns (ReserveResponse);
+  rpc ReleaseStock (ReleaseRequest) returns (ReleaseResponse);
+}
+
+message StockItem {
+  string product_id = 1;
+  int32 quantity = 2;
+}
+
+message StockRequest {
+  repeated StockItem items = 1;
+}
+
+message StockResponse {
+  bool available = 1;
+  repeated string unavailable_product_ids = 2;
+}
+
+message ReserveRequest {
+  string order_id = 1;
+  repeated StockItem items = 2;
+}
+
+message ReserveResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ReleaseRequest {
+  string order_id = 1;
+  repeated StockItem items = 2;
+}
+
+message ReleaseResponse {
+  bool released = 1;
+}
