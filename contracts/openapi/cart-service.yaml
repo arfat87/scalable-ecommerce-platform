@@ -1,0 +1,236 @@
+openapi: 3.0.3
+info:
+  title: Shopping Cart Service API
+  version: 1.0.0
+  description: Redis-backed shopping cart supporting authenticated users (persistent) and guests (7-day TTL).
+servers:
+  - url: http://localhost:8000/api/cart
+    description: API Gateway
+  - url: http://localhost:8003
+    description: Direct Cart Service
+
+tags:
+  - name: Cart
+  - name: System
+
+paths:
+  /:
+    get:
+      tags: [Cart]
+      summary: Retrieve current cart with items, itemCount, and subtotal
+      security:
+        - BearerAuth: []
+        - GuestIdHeader: []
+      responses:
+        "200":
+          description: Current shopping cart
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Cart]
+      summary: Clear all items from the cart
+      security:
+        - BearerAuth: []
+        - GuestIdHeader: []
+      responses:
+        "200":
+          description: Cleared empty cart
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /items:
+    post:
+      tags: [Cart]
+      summary: Add an item to the cart or increment its quantity
+      security:
+        - BearerAuth: []
+        - GuestIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddCartItemRequest"
+      responses:
+        "201":
+          description: Item added and updated cart returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "200":
+          description: Existing item quantity incremented and updated cart returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /items/{productId}:
+    parameters:
+      - name: productId
+        in: path
+        required: true
+        description: Product ID
+        schema:
+          type: string
+    put:
+      tags: [Cart]
+      summary: Update item quantity (removes item if quantity <= 0)
+      security:
+        - BearerAuth: []
+        - GuestIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity:
+                  type: integer
+                  example: 2
+      responses:
+        "200":
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Cart]
+      summary: Remove an item from the cart
+      security:
+        - BearerAuth: []
+        - GuestIdHeader: []
+      responses:
+        "200":
+          description: Updated cart after item removal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cart"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /health:
+    get:
+      tags: [System]
+      summary: Service health check (Redis connectivity)
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: cart-service
+        "503":
+          description: Service unhealthy
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    GuestIdHeader:
+      type: apiKey
+      in: header
+      name: X-Guest-Id
+
+  responses:
+    ErrorResponse:
+      description: Standardized error response
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    AddCartItemRequest:
+      type: object
+      required: [productId, name, unitPrice, quantity]
+      properties:
+        productId:
+          type: string
+          example: 65f1a2b3c4d5e6f7a8b9c0d1
+        name:
+          type: string
+          example: Wireless Noise-Canceling Headphones
+        unitPrice:
+          type: number
+          minimum: 0
+          example: 199.99
+        quantity:
+          type: integer
+          minimum: 1
+          example: 1
+        imageUrl:
+          type: string
+          format: uri
+          nullable: true
+
+    CartItem:
+      type: object
+      properties:
+        productId:
+          type: string
+        name:
+          type: string
+        unitPrice:
+          type: number
+        quantity:
+          type: integer
+        imageUrl:
+          type: string
+          nullable: true
+
+    Cart:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CartItem"
+        itemCount:
+          type: integer
+          example: 3
+        subtotal:
+          type: number
+          example: 599.97
+
+    Error:
+      type: object
+      properties:
+        errorCode:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
+          nullable: true
