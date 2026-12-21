@@ -1,0 +1,318 @@
+openapi: 3.0.3
+info:
+  title: Product & Inventory Service API
+  version: 1.0.0
+  description: Product catalog browsing, search, and admin CRUD operations with Redis read-through caching.
+servers:
+  - url: http://localhost:8000/api/products
+    description: API Gateway
+  - url: http://localhost:8002
+    description: Direct Product Service
+
+tags:
+  - name: Catalog
+  - name: Admin
+  - name: System
+
+paths:
+  /:
+    get:
+      tags: [Catalog]
+      summary: List and search products with filtering, sorting, and pagination
+      parameters:
+        - name: q
+          in: query
+          description: Full-text search query across name and description
+          schema:
+            type: string
+        - name: category
+          in: query
+          description: Filter by product category
+          schema:
+            type: string
+        - name: minPrice
+          in: query
+          description: Minimum price filter
+          schema:
+            type: number
+            minimum: 0
+        - name: maxPrice
+          in: query
+          description: Maximum price filter
+          schema:
+            type: number
+            minimum: 0
+        - name: page
+          in: query
+          description: Page number (1-indexed)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Page size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          description: Sort order (e.g., price_asc, price_desc, newest)
+          schema:
+            type: string
+            enum: [price_asc, price_desc, newest, name_asc]
+      responses:
+        "200":
+          description: Paginated list of products
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductListResponse"
+        "500":
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      tags: [Admin]
+      summary: Create a new product (Admin only)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductInput"
+      responses:
+        "201":
+          description: Product created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product:
+                    $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Product ID (MongoDB ObjectId)
+        schema:
+          type: string
+    get:
+      tags: [Catalog]
+      summary: Get a single product by ID
+      responses:
+        "200":
+          description: Product details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product:
+                    $ref: "#/components/schemas/Product"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      tags: [Admin]
+      summary: Update an existing product (Admin only)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductUpdateInput"
+      responses:
+        "200":
+          description: Product updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  product:
+                    $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Admin]
+      summary: Delete a product (Admin only)
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Product deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Product deleted
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /health:
+    get:
+      tags: [System]
+      summary: Service health check (MongoDB and Redis connectivity)
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                    example: product-service
+        "503":
+          description: Service unhealthy
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    ErrorResponse:
+      description: Standardized error response
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    ProductInput:
+      type: object
+      required: [name, sku, category, price, stock]
+      properties:
+        name:
+          type: string
+          example: Wireless Noise-Canceling Headphones
+        description:
+          type: string
+          example: Over-ear Bluetooth 5.3 headphones with 30h battery life
+        sku:
+          type: string
+          example: AUDIO-WH-001
+        category:
+          type: string
+          example: Electronics
+        price:
+          type: number
+          minimum: 0
+          example: 199.99
+        stock:
+          type: integer
+          minimum: 0
+          example: 50
+        imageUrl:
+          type: string
+          format: uri
+          nullable: true
+        isActive:
+          type: boolean
+          default: true
+
+    ProductUpdateInput:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        sku:
+          type: string
+        category:
+          type: string
+        price:
+          type: number
+          minimum: 0
+        stock:
+          type: integer
+          minimum: 0
+        imageUrl:
+          type: string
+          format: uri
+          nullable: true
+        isActive:
+          type: boolean
+
+    Product:
+      allOf:
+        - type: object
+          properties:
+            _id:
+              type: string
+            reservedStock:
+              type: integer
+              minimum: 0
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+        - $ref: "#/components/schemas/ProductInput"
+
+    ProductListResponse:
+      type: object
+      properties:
+        products:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        pagination:
+          type: object
+          properties:
+            page:
+              type: integer
+            limit:
+              type: integer
+            total:
+              type: integer
+            totalPages:
+              type: integer
+
+    Error:
+      type: object
+      properties:
+        errorCode:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
+          nullable: true
