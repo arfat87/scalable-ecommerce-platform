@@ -5,11 +5,13 @@ import { processSandboxCharge, verifyWebhookSignature } from "./gateways/sandbox
 import { createLogger } from "../../../shared/logger/index.js";
 import { AppError, errorHandler } from "../../../shared/errors/index.js";
 import { registerService, deregisterService } from "../../../shared/discovery-client/index.js";
+import { createMetrics } from "../../../shared/metrics/index.js";
 
 const app = express();
 const PORT = process.env.PAYMENT_PORT || 8005;
 const WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || "dev_webhook_secret";
 const logger = createLogger("payment-service");
+const { metricsMiddleware, metricsHandler } = createMetrics("payment-service");
 
 function parsePositiveInt(value, errorCode, label) {
   const num = Number(value);
@@ -20,6 +22,9 @@ function parsePositiveInt(value, errorCode, label) {
 }
 
 app.use(express.json());
+app.use(metricsMiddleware);
+
+app.get("/metrics", metricsHandler);
 
 app.get("/health", async (_req, res) => {
   try {

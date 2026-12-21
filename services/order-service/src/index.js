@@ -11,10 +11,12 @@ import { checkStock, reserveStock, releaseStock } from "./grpc/inventoryClient.j
 import { createLogger } from "../../../shared/logger/index.js";
 import { AppError, errorHandler } from "../../../shared/errors/index.js";
 import { registerService, deregisterService } from "../../../shared/discovery-client/index.js";
+import { createMetrics } from "../../../shared/metrics/index.js";
 
 const app = express();
 const PORT = process.env.ORDER_PORT || 8004;
 const logger = createLogger("order-service");
+const { metricsMiddleware, metricsHandler } = createMetrics("order-service");
 
 export const ALLOWED_TRANSITIONS = {
   PENDING: ["PAID", "CANCELLED"],
@@ -55,6 +57,9 @@ function parsePositiveInt(value, errorCode, label) {
 }
 
 app.use(express.json());
+app.use(metricsMiddleware);
+
+app.get("/metrics", metricsHandler);
 
 app.get("/health", async (_req, res) => {
   try {

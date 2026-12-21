@@ -2,6 +2,7 @@ import express from "express";
 import amqp from "amqplib";
 import { createLogger } from "../../../shared/logger/index.js";
 import { registerService, deregisterService } from "../../../shared/discovery-client/index.js";
+import { createMetrics } from "../../../shared/metrics/index.js";
 import { buildNotificationMessage } from "./templates/emailTemplates.js";
 
 const app = express();
@@ -12,6 +13,7 @@ const MAIN_QUEUE = "notification_queue";
 const DLQ = "notification_dlq";
 const MAX_RETRIES = Number(process.env.NOTIFICATION_MAX_RETRIES || 3);
 const logger = createLogger("notification-service");
+const { metricsMiddleware, metricsHandler } = createMetrics("notification-service");
 
 let connection = null;
 let channel = null;
@@ -119,6 +121,10 @@ async function startConsumer(retries = 10) {
   }
   throw new Error("Could not connect to RabbitMQ");
 }
+
+app.use(metricsMiddleware);
+
+app.get("/metrics", metricsHandler);
 
 app.get("/health", (_req, res) => {
   if (!channel) {
