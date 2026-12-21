@@ -41,13 +41,16 @@ app.get("/health", async (_req, res) => {
 
 app.use(jwtAuthMiddleware);
 
-const makeProxy = (target) =>
+const makeProxy = (prefix, target) =>
   createProxyMiddleware({
     target,
     changeOrigin: true,
     proxyTimeout: 5000,
-    // "/api/auth/register" -> "/register" (mount prefix hata ke service ko bhejo)
-    pathRewrite: (_path, req) => req.url,
+    // "/api/auth/register" -> "/register", "/api/orders" -> "/" (mount prefix hata ke service ko bhejo)
+    pathRewrite: (path) => {
+      const stripped = path.replace(new RegExp(`^${prefix}`), "");
+      return stripped.startsWith("/") ? stripped : `/${stripped}`;
+    },
     onError: (err, req, res) => {
       logger.error("Upstream proxy error", {
         target,
@@ -63,11 +66,11 @@ const makeProxy = (target) =>
   });
 
 // Service Routes (baaki services ready hote hi automatically work karengi)
-app.use("/api/auth", makeProxy(process.env.AUTH_SERVICE_URL || "http://auth-service:8001"));
-app.use("/api/products", makeProxy(process.env.PRODUCT_SERVICE_URL || "http://product-service:8002"));
-app.use("/api/cart", makeProxy(process.env.CART_SERVICE_URL || "http://cart-service:8003"));
-app.use("/api/orders", makeProxy(process.env.ORDER_SERVICE_URL || "http://order-service:8004"));
-app.use("/api/payments", makeProxy(process.env.PAYMENT_SERVICE_URL || "http://payment-service:8005"));
+app.use("/api/auth", makeProxy("/api/auth", process.env.AUTH_SERVICE_URL || "http://auth-service:8001"));
+app.use("/api/products", makeProxy("/api/products", process.env.PRODUCT_SERVICE_URL || "http://product-service:8002"));
+app.use("/api/cart", makeProxy("/api/cart", process.env.CART_SERVICE_URL || "http://cart-service:8003"));
+app.use("/api/orders", makeProxy("/api/orders", process.env.ORDER_SERVICE_URL || "http://order-service:8004"));
+app.use("/api/payments", makeProxy("/api/payments", process.env.PAYMENT_SERVICE_URL || "http://payment-service:8005"));
 
 app.use(errorHandler);
 
