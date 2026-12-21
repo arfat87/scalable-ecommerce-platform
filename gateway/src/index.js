@@ -3,17 +3,29 @@ import cors from "cors";
 import { createProxyMiddleware } from "http-proxy-middleware";
 import { createLogger } from "../../shared/logger/index.js";
 import { errorHandler } from "../../shared/errors/index.js";
+import { metricsMiddleware, metricsHandler } from "../../shared/metrics/index.js";
+import { registerService, deregisterService, discoverService } from "../../shared/discovery-client/index.js";
+import { ROUTES, CIRCUIT_BREAKER } from "../config/routes.config.js";
 import { correlationMiddleware } from "./middleware/correlation.middleware.js";
 import { rateLimitMiddleware, redis } from "./middleware/rateLimit.middleware.js";
 import { jwtAuthMiddleware } from "./middleware/auth.middleware.js";
+import { CircuitBreaker } from "./middleware/circuitBreaker.js";
 
 const app = express();
-const PORT = process.env.GATEWAY_PORT || 8000;
+const PORT = Number(process.env.GATEWAY_PORT) || 8000;
 const logger = createLogger("api-gateway");
+
+// Basic security headers
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 
 app.use(cors());
 app.use(correlationMiddleware);
-app.use(rateLimitMiddleware);
+app.use(metricsMiddleware("api-gateway"));
 
 // Structured request log
 app.use((req, res, next) => {
@@ -39,49 +51,78 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-app.use(jwtAuthMiddleware);
+app.get("/metrics", metricsHandler);
 
-const makeProxy = (prefix, target) =>
+// Auth runs before rate limiting so authenticated users are keyed by verified x-user-id
+app.use(jwtAuthMiddleware);
+app.use(rateLimitMiddleware);
+
+const makeProxy = (route, breaker) =>
   createProxyMiddleware({
-    target,
+    target: route.fallbackUrl,
+    router: async () => discoverService(route.serviceName, route.fallbackUrl),
     changeOrigin: true,
     proxyTimeout: 5000,
-    // "/api/auth/register" -> "/register", "/api/orders" -> "/" (mount prefix hata ke service ko bhejo)
+    // Strip mount prefix (e.g. "/api/orders" -> "/", "/api/payments/pay" -> "/pay")
     pathRewrite: (path) => {
-      const stripped = path.replace(new RegExp(`^${prefix}`), "");
+      const stripped = path.replace(new RegExp(`^${route.prefix}`), "");
       return stripped.startsWith("/") ? stripped : `/${stripped}`;
     },
+    onProxyRes: (proxyRes) => {
+      if (proxyRes.statusCode >= 500) {
+        breaker.recordFailure();
+      } else {
+        breaker.recordSuccess();
+      }
+    },
     onError: (err, req, res) => {
+      breaker.recordFailure();
       logger.error("Upstream proxy error", {
-        target,
+        serviceName: route.serviceName,
+        fallbackUrl: route.fallbackUrl,
         error: err.message,
         correlationId: req.headers["x-correlation-id"],
       });
-      res.status(502).json({
-        errorCode: "UPSTREAM_UNAVAILABLE",
-        message: "Target service is currently unavailable",
-        correlationId: req.headers["x-correlation-id"],
-      });
+      if (!res.headersSent) {
+        res.status(502).json({
+          errorCode: "UPSTREAM_UNAVAILABLE",
+          message: "Target service is currently unavailable",
+          correlationId: req.headers["x-correlation-id"] || null,
+        });
+      }
     },
   });
 
-// Service Routes (baaki services ready hote hi automatically work karengi)
-app.use("/api/auth", makeProxy("/api/auth", process.env.AUTH_SERVICE_URL || "http://auth-service:8001"));
-app.use("/api/products", makeProxy("/api/products", process.env.PRODUCT_SERVICE_URL || "http://product-service:8002"));
-app.use("/api/cart", makeProxy("/api/cart", process.env.CART_SERVICE_URL || "http://cart-service:8003"));
-app.use("/api/orders", makeProxy("/api/orders", process.env.ORDER_SERVICE_URL || "http://order-service:8004"));
-app.use("/api/payments", makeProxy("/api/payments", process.env.PAYMENT_SERVICE_URL || "http://payment-service:8005"));
+for (const route of ROUTES) {
+  const breaker = new CircuitBreaker(route.serviceName, CIRCUIT_BREAKER);
+  app.use(route.prefix, breaker.middleware(), makeProxy(route, breaker));
+}
 
 app.use(errorHandler);
 
-const server = app.listen(PORT, () => {
+let registeredServiceId = null;
+
+const server = app.listen(PORT, async () => {
   logger.info(`API Gateway listening on port ${PORT}`);
+  const registration = await registerService({
+    name: "api-gateway",
+    port: PORT,
+    healthPath: "/health",
+  });
+  registeredServiceId = registration?.serviceId || null;
 });
 
-const shutdown = () => {
+const shutdown = async () => {
   logger.info("Shutting down api-gateway...");
+  if (registeredServiceId) {
+    await deregisterService(registeredServiceId);
+  }
   server.close(async () => {
-    await redis.quit();
+    try {
+      await redis.quit();
+    } catch {
+      // Ignore redis quit errors during shutdown
+    }
     process.exit(0);
   });
 };

@@ -1,5 +1,9 @@
 node_modules
 **/node_modules
+venv
+.venv
+**/venv
+**/.venv
 .git
 .gitignore
 .env
@@ -7,7 +11,15 @@ node_modules
 !.env.example
 *.log
 npm-debug.log*
+dist
+**/dist
+build
+**/build
+__pycache__
+**/__pycache__
+*.pyc
 coverage
+.DS_Store
 deploy
 infra
 README.md

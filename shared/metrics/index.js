@@ -1,18 +1,22 @@
 const DEFAULT_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 
 function escapeLabel(value) {
-  return String(value).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
+  return String(value ?? "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/"/g, '\\"');
 }
 
 function normalizeRoute(req) {
   if (req.route?.path) {
-    return `${req.baseUrl || ""}${req.route.path}`;
+    const routePath = typeof req.route.path === "string" ? req.route.path : String(req.route.path);
+    return `${req.baseUrl || ""}${routePath}` || "/";
   }
-  const cleanPath = (req.path || "/").split("?")[0];
+  const cleanPath = (req.originalUrl || req.path || "/").split("?")[0] || "/";
   return cleanPath.replace(/\/\d+/g, "/:id");
 }
 
-export function createMetrics(serviceName) {
+export function createMetrics(serviceName = "service") {
   const requestCounts = new Map();
   const durationHistograms = new Map();
 
@@ -39,12 +43,12 @@ export function createMetrics(serviceName) {
     }
   }
 
-  function metricsMiddleware(req, res, next) {
+  function middleware(req, res, next) {
     if (req.path === "/metrics") return next();
     const start = process.hrtime.bigint();
     res.on("finish", () => {
       const durationSeconds = Number(process.hrtime.bigint() - start) / 1e9;
-      observe(req.method, normalizeRoute(req), res.statusCode, durationSeconds);
+      observe((req.method || "GET").toUpperCase(), normalizeRoute(req), res.statusCode || 200, durationSeconds);
     });
     next();
   }
@@ -91,10 +95,22 @@ export function createMetrics(serviceName) {
     return `${lines.join("\n")}\n`;
   }
 
-  function metricsHandler(_req, res) {
+  function handler(_req, res) {
     res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
     res.status(200).send(formatMetrics());
   }
 
-  return { metricsMiddleware, metricsHandler, formatMetrics, observe };
+  return { metricsMiddleware: middleware, metricsHandler: handler, formatMetrics, observe };
+}
+
+// Top-level helpers for Dev 1 services (`app.use(metricsMiddleware("auth-service")); app.get("/metrics", metricsHandler)`)
+let defaultInstance = createMetrics("service");
+
+export function metricsMiddleware(serviceName = "service") {
+  defaultInstance = createMetrics(serviceName);
+  return defaultInstance.metricsMiddleware;
+}
+
+export function metricsHandler(req, res) {
+  return defaultInstance.metricsHandler(req, res);
 }

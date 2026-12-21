@@ -67,6 +67,45 @@ services:
     networks:
       - backend-net
 
+  product-service:
+    build:
+      context: .
+      dockerfile: services/product-service/Dockerfile
+    container_name: ecom-product
+    env_file: .env
+    ports:
+      - "${PRODUCT_PORT:-8002}:8002"
+      - "${PRODUCT_GRPC_PORT:-50051}:50051"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  cart-service:
+    build:
+      context: .
+      dockerfile: services/cart-service/Dockerfile
+    container_name: ecom-cart
+    env_file: .env
+    ports:
+      - "${CART_PORT:-8003}:8003"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+    networks:
+      - backend-net
+
   api-gateway:
     build:
       context: .
@@ -82,6 +121,10 @@ services:
         condition: service_healthy
       auth-service:
         condition: service_started
+      product-service:
+        condition: service_started
+      cart-service:
+        condition: service_started
       order-service:
         condition: service_started
       payment-service:
@@ -89,6 +132,20 @@ services:
     networks:
       - frontend-net
       - backend-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ecom-frontend
+    ports:
+      - "${FRONTEND_PORT:-3001}:80"
+    depends_on:
+      api-gateway:
+        condition: service_started
+    networks:
+      - frontend-net
+
   postgres:
     image: postgres:16-alpine
     container_name: ecom-postgres
@@ -170,7 +227,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
 
 networks:
   frontend-net:
