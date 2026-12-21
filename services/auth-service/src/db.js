@@ -16,8 +16,18 @@ export async function initAuthDb() {
       email VARCHAR(255) UNIQUE NOT NULL,
       password_hash VARCHAR(255) NOT NULL,
       role VARCHAR(20) NOT NULL DEFAULT 'CUSTOMER',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      phone VARCHAR(30),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
+  `);
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -27,5 +37,24 @@ export async function initAuthDb() {
       expires_at TIMESTAMPTZ NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS addresses (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label VARCHAR(50),
+      line1 VARCHAR(255) NOT NULL,
+      line2 VARCHAR(255),
+      city VARCHAR(100) NOT NULL,
+      state VARCHAR(100) NOT NULL,
+      postal_code VARCHAR(20) NOT NULL,
+      country VARCHAR(100) NOT NULL DEFAULT 'India',
+      is_default BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_addresses_user_id ON addresses(user_id);
   `);
 }
