@@ -251,20 +251,20 @@ async function start() {
     await initOrderDb();
     await connectRabbitMQ(logger);
 
-    // Saga Status Updater: payment events sun kar order status update + compensating stock release
+    // Saga Status Updater: payment events sun kar order status update + idempotent stock release
     await consumePaymentEvents(async (routingKey, event) => {
       const newStatus = routingKey === "payment.succeeded" ? "PAID" : "CANCELLED";
       const orderId = event.data.orderId;
       const { rows } = await pool.query(
-        "UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id, items",
+        "UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2 AND status = 'PENDING' RETURNING id, items",
         [newStatus, orderId]
       );
 
-      if (routingKey === "payment.failed" && rows.length > 0) {
-        const itemsToRelease = Array.isArray(event.data.items) && event.data.items.length > 0
-          ? event.data.items
-          : rows[0].items;
-        await releaseStock(orderId, itemsToRelease, logger).catch((err) => {
+      // If payment.failed already carries items, product-service's RabbitMQ consumer releases them;
+      // invoke gRPC releaseStock only when payment.failed omitted items (prevents double release).
+      const hasEventItems = Array.isArray(event.data.items) && event.data.items.length > 0;
+      if (routingKey === "payment.failed" && rows.length > 0 && !hasEventItems) {
+        await releaseStock(orderId, rows[0].items, logger).catch((err) => {
           logger.error("Saga compensating stock release failed", { orderId, error: err.message });
         });
       }
@@ -273,6 +273,7 @@ async function start() {
         orderId,
         newStatus,
         routingKey,
+        updated: rows.length > 0,
         correlationId: event.correlationId,
       });
     }, logger);

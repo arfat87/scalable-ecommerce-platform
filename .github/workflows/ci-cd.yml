@@ -5,6 +5,12 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      rollback_service:
+        description: "Optional: service name to rollback (e.g. order-service)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -14,12 +20,14 @@ jobs:
   detect-changes:
     runs-on: ubuntu-latest
     outputs:
-      shared: ${{ steps.filter.outputs.shared }}
       gateway: ${{ steps.filter.outputs.gateway }}
       auth: ${{ steps.filter.outputs.auth }}
+      product: ${{ steps.filter.outputs.product }}
+      cart: ${{ steps.filter.outputs.cart }}
       order: ${{ steps.filter.outputs.order }}
       payment: ${{ steps.filter.outputs.payment }}
       notification: ${{ steps.filter.outputs.notification }}
+      frontend: ${{ steps.filter.outputs.frontend }}
       k8s: ${{ steps.filter.outputs.k8s }}
     steps:
       - uses: actions/checkout@v4
@@ -27,14 +35,18 @@ jobs:
         id: filter
         with:
           filters: |
-            shared:
-              - 'shared/**'
-              - 'contracts/**'
             gateway:
               - 'gateway/**'
               - 'shared/**'
             auth:
               - 'services/auth-service/**'
+              - 'shared/**'
+            product:
+              - 'services/product-service/**'
+              - 'shared/**'
+              - 'contracts/**'
+            cart:
+              - 'services/cart-service/**'
               - 'shared/**'
             order:
               - 'services/order-service/**'
@@ -46,10 +58,12 @@ jobs:
             notification:
               - 'services/notification-service/**'
               - 'shared/**'
+            frontend:
+              - 'frontend/**'
             k8s:
               - 'deploy/k8s/**'
 
-  test-and-lint:
+  test-lint-and-security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,47 +71,80 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Syntax check all JavaScript sources
+      - name: Syntax check all backend JavaScript sources
         run: |
           find shared gateway services -name "*.js" -not -path "*/node_modules/*" -print0 | xargs -0 -n1 node --check
 
-      - name: Install service dependencies & run unit tests
+      - name: Run shared, Dev 1, and Dev 2 unit test suites
         run: |
           node --test shared/logger/logger.test.js shared/metrics/metrics.test.js
-          (cd services/order-service && npm install --omit=dev && NODE_ENV=test npm test)
-          (cd services/payment-service && npm install --omit=dev && NODE_ENV=test npm test)
-          (cd services/notification-service && npm install --omit=dev && NODE_ENV=test npm test)
+          for svc in gateway services/auth-service services/product-service services/cart-service services/order-service services/payment-service services/notification-service; do
+            echo "=== Testing $svc ==="
+            (cd "$svc" && npm install --omit=dev --silent && NODE_ENV=test npm test)
+          done
 
-      - name: Validate Docker Compose configs
+      - name: Dependency security audit (high/critical check)
+        continue-on-error: true
+        run: |
+          for svc in gateway services/auth-service services/product-service services/cart-service services/order-service services/payment-service services/notification-service; do
+            (cd "$svc" && npm audit --omit=dev --audit-level=high)
+          done
+
+      - name: Validate Docker Compose & Kubernetes YAML configs
         run: |
           cp .env.example .env
           docker compose config -q
           docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
+          python3 -c "
+          import glob, yaml
+          for path in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
+              with open(path) as f:
+                  docs = list(yaml.safe_load_all(f))
+              assert docs, f'Empty YAML: {path}'
+              print('VALID:', path, f'({len(docs)} docs)')
+          "
 
   build-images:
-    needs: [detect-changes, test-and-lint]
+    needs: [detect-changes, test-lint-and-security]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - service: api-gateway
+            context: .
             dockerfile: gateway/Dockerfile
             changed: ${{ needs.detect-changes.outputs.gateway }}
           - service: auth-service
+            context: .
             dockerfile: services/auth-service/Dockerfile
             changed: ${{ needs.detect-changes.outputs.auth }}
+          - service: product-service
+            context: .
+            dockerfile: services/product-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.product }}
+          - service: cart-service
+            context: .
+            dockerfile: services/cart-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.cart }}
           - service: order-service
+            context: .
             dockerfile: services/order-service/Dockerfile
             changed: ${{ needs.detect-changes.outputs.order }}
           - service: payment-service
+            context: .
             dockerfile: services/payment-service/Dockerfile
             changed: ${{ needs.detect-changes.outputs.payment }}
           - service: notification-service
+            context: .
             dockerfile: services/notification-service/Dockerfile
             changed: ${{ needs.detect-changes.outputs.notification }}
+          - service: frontend
+            context: ./frontend
+            dockerfile: frontend/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.frontend }}
     steps:
-      - name: Skip unchanged service
+      - name: Skip unchanged service on PR
         if: matrix.changed != 'true' && github.event_name == 'pull_request'
         run: echo "No changes for ${{ matrix.service }}, skipping build."
 
@@ -119,25 +166,47 @@ jobs:
         if: matrix.changed == 'true' || github.event_name == 'push'
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tags: ghcr.io/${{ github.repository }}/${{ matrix.service }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  validate-k8s:
-    needs: [detect-changes, test-and-lint]
+  deploy-k8s:
+    needs: [build-images]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.K8S_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Kubernetes YAML syntax
+      - name: Rolling update Kubernetes deployments with Git SHA tag
+        env:
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
         run: |
-          python3 -c "
-          import glob, yaml
-          for path in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
-              with open(path) as f:
-                  docs = list(yaml.safe_load_all(f))
-              assert docs, f'Empty YAML: {path}'
-              print('VALID:', path, f'({len(docs)} docs)')
-          "
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG_DATA" | base64 -d > ~/.kube/config
+          kubectl apply -f deploy/k8s/namespace.yaml
+          kubectl apply -f deploy/k8s/configmaps/
+          kubectl apply -f deploy/k8s/deployments/
+          kubectl apply -f deploy/k8s/ingress/
+          kubectl apply -f deploy/k8s/hpa/
+          for svc in api-gateway auth-service product-service cart-service order-service payment-service notification-service frontend; do
+            kubectl -n ecommerce set image deployment/$svc $svc=ghcr.io/${{ github.repository }}/$svc:${{ github.sha }}
+            kubectl -n ecommerce rollout status deployment/$svc --timeout=120s
+          done
+
+  rollback-k8s:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_service != ''
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Rollback Kubernetes deployment to previous revision
+        env:
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+          TARGET_SVC: ${{ github.event.inputs.rollback_service }}
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG_DATA" | base64 -d > ~/.kube/config
+          kubectl -n ecommerce rollout undo deployment/"$TARGET_SVC"
+          kubectl -n ecommerce rollout status deployment/"$TARGET_SVC" --timeout=120s

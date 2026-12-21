@@ -24,6 +24,6 @@ data:
   ORDER_SERVICE_URL: "http://order-service.ecommerce.svc.cluster.local:8004"
   PAYMENT_SERVICE_URL: "http://payment-service.ecommerce.svc.cluster.local:8005"
   PRODUCT_GRPC_URL: "product-service.ecommerce.svc.cluster.local:50051"
-  INVENTORY_GRPC_ENABLED: "false"
+  INVENTORY_GRPC_ENABLED: "true"
   INVENTORY_GRPC_TIMEOUT_MS: "2500"
   NOTIFICATION_MAX_RETRIES: "3"

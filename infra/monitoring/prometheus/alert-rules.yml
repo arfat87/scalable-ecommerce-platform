@@ -2,7 +2,7 @@ groups:
   - name: ecommerce_service_alerts
     rules:
       - alert: ServiceDown
-        expr: up{job=~"api-gateway|auth-service|order-service|payment-service|notification-service"} == 0
+        expr: up{job=~"api-gateway|auth-service|product-service|cart-service|order-service|payment-service|notification-service"} == 0
         for: 1m
         labels:
           severity: critical
