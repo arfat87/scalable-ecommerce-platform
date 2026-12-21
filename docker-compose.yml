@@ -1,4 +1,50 @@
 services:
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    container_name: ecom-order
+    env_file: .env
+    ports:
+      - "${ORDER_PORT:-8004}:8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    container_name: ecom-payment
+    env_file: .env
+    ports:
+      - "${PAYMENT_PORT:-8005}:8005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend-net
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    container_name: ecom-notification
+    env_file: .env
+    ports:
+      - "${NOTIFICATION_PORT:-8006}:8006"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend-net
+
   auth-service:
     build:
       context: .
@@ -31,7 +77,6 @@ services:
     networks:
       - frontend-net
       - backend-net
-
   postgres:
     image: postgres:16-alpine
     container_name: ecom-postgres
