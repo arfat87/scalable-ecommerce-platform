@@ -4,13 +4,49 @@ import crypto from "node:crypto";
 const EXCHANGE = "ecom.events";
 let connection = null;
 let channel = null;
+let isShuttingDown = false;
+let lastConsumerCallback = null;
+let lastLogger = console;
 
-export async function connectRabbitMQ(logger, retries = 10) {
+function scheduleReconnect() {
+  if (isShuttingDown) return;
+  setTimeout(async () => {
+    try {
+      await connectRabbitMQ(lastLogger, 10);
+      if (lastConsumerCallback) {
+        await consumePaymentEvents(lastConsumerCallback, lastLogger);
+      }
+    } catch (err) {
+      lastLogger.error("RabbitMQ reconnect failed in order-service", { error: err.message });
+    }
+  }, 5000);
+}
+
+export async function connectRabbitMQ(logger = console, retries = 10) {
+  lastLogger = logger;
   const url = process.env.RABBITMQ_URL || "amqp://guest:guest@rabbitmq:5672";
+
   for (let i = 1; i <= retries; i++) {
     try {
       connection = await amqp.connect(url);
+      connection.on("error", (err) => {
+        logger.error("RabbitMQ connection error", { error: err.message });
+      });
+      connection.on("close", () => {
+        logger.warn("RabbitMQ connection closed");
+        channel = null;
+        connection = null;
+        scheduleReconnect();
+      });
+
       channel = await connection.createChannel();
+      channel.on("error", (err) => {
+        logger.error("RabbitMQ channel error", { error: err.message });
+      });
+      channel.on("close", () => {
+        channel = null;
+      });
+
       await channel.assertExchange(EXCHANGE, "topic", { durable: true });
       logger.info("Connected to RabbitMQ");
       return channel;
@@ -37,7 +73,11 @@ export function publishEvent(routingKey, data, correlationId = null) {
   channel.publish(EXCHANGE, routingKey, Buffer.from(JSON.stringify(payload)), { persistent: true });
 }
 
-export async function consumePaymentEvents(onEvent, logger) {
+export async function consumePaymentEvents(onEvent, logger = console) {
+  lastConsumerCallback = onEvent;
+  lastLogger = logger;
+  if (!channel) throw new Error("RabbitMQ channel not initialized");
+
   const queue = "order_payment_updates_queue";
   await channel.assertQueue(queue, { durable: true });
   await channel.bindQueue(queue, EXCHANGE, "payment.succeeded");
@@ -58,6 +98,9 @@ export async function consumePaymentEvents(onEvent, logger) {
 }
 
 export async function closeRabbitMQ() {
-  if (channel) await channel.close();
-  if (connection) await connection.close();
+  isShuttingDown = true;
+  if (channel) await channel.close().catch(() => {});
+  if (connection) await connection.close().catch(() => {});
+  channel = null;
+  connection = null;
 }

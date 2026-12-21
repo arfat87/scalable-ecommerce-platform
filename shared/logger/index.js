@@ -1,9 +1,30 @@
-const SENSITIVE_KEYS = new Set(["password", "token", "authorization", "jwt", "cardNumber"]);
+const SENSITIVE_KEYS = new Set([
+  "password",
+  "token",
+  "authorization",
+  "jwt",
+  "cardnumber",
+  "cvv",
+  "secret",
+  "apikey",
+  "accesstoken",
+  "refreshtoken",
+]);
 
-function sanitize(obj = {}) {
+export function sanitize(value) {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map((item) => sanitize(item));
+  if (typeof value !== "object") return value;
+
   const clean = {};
-  for (const [key, value] of Object.entries(obj)) {
-    clean[key] = SENSITIVE_KEYS.has(key.toLowerCase()) ? "[REDACTED]" : value;
+  for (const [key, val] of Object.entries(value)) {
+    if (SENSITIVE_KEYS.has(key.toLowerCase())) {
+      clean[key] = "[REDACTED]";
+    } else if (val && typeof val === "object") {
+      clean[key] = sanitize(val);
+    } else {
+      clean[key] = val;
+    }
   }
   return clean;
 }

@@ -1,0 +1,12 @@
+{
+  "datacenter": "ecom-dc1",
+  "data_dir": "/consul/data",
+  "log_level": "INFO",
+  "server": true,
+  "bootstrap_expect": 1,
+  "ui_config": {
+    "enabled": true
+  },
+  "client_addr": "0.0.0.0",
+  "recursors": ["1.1.1.1", "8.8.8.8"]
+}

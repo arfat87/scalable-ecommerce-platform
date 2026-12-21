@@ -7,6 +7,7 @@ FROM node:20-alpine AS runtime
 WORKDIR /app
 COPY --from=builder /app/services/order-service/node_modules ./services/order-service/node_modules
 COPY shared ./shared
+COPY contracts/proto ./contracts/proto
 COPY services/order-service ./services/order-service
 
 USER node

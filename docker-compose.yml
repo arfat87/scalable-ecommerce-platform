@@ -12,6 +12,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      consul:
+        condition: service_healthy
     networks:
       - backend-net
 
@@ -28,6 +30,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      consul:
+        condition: service_healthy
     networks:
       - backend-net
 
@@ -41,6 +45,8 @@ services:
       - "${NOTIFICATION_PORT:-8006}:8006"
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      consul:
         condition: service_healthy
     networks:
       - backend-net
@@ -72,7 +78,13 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      consul:
+        condition: service_healthy
       auth-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+      payment-service:
         condition: service_started
     networks:
       - frontend-net
