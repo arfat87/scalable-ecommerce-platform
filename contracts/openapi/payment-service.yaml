@@ -1,0 +1,62 @@
+openapi: 3.0.3
+info:
+  title: Payment Service API
+  version: 1.0.0
+  description: Idempotent sandbox payment processing and webhook verification (Dev 2)
+servers:
+  - url: http://localhost:8000/api/payments
+    description: Via API Gateway
+paths:
+  /pay:
+    post:
+      summary: Process a payment with Idempotency-Key
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, amount]
+              properties:
+                orderId: { type: integer }
+                amount: { type: number, minimum: 0.01 }
+                items: { type: array, items: { type: object } }
+                simulateFailure: { type: boolean, default: false }
+      responses:
+        "201": { description: Payment succeeded }
+        "200": { description: Idempotent replay }
+        "402": { description: Payment declined }
+        "400": { description: Validation error or missing Idempotency-Key }
+  /webhook:
+    post:
+      summary: HMAC-SHA256 verified provider webhook
+      parameters:
+        - in: header
+          name: X-Webhook-Signature
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Webhook processed }
+        "401": { description: Invalid webhook signature }
+  /{orderId}:
+    get:
+      summary: List payments for an order
+      parameters:
+        - in: path
+          name: orderId
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Payment history }
+        "400": { description: Invalid order ID }
+  /health:
+    get:
+      summary: Service readiness/liveness probe
+      responses:
+        "200": { description: Healthy }
+        "503": { description: Unhealthy }

@@ -1,0 +1,143 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      shared: ${{ steps.filter.outputs.shared }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+      auth: ${{ steps.filter.outputs.auth }}
+      order: ${{ steps.filter.outputs.order }}
+      payment: ${{ steps.filter.outputs.payment }}
+      notification: ${{ steps.filter.outputs.notification }}
+      k8s: ${{ steps.filter.outputs.k8s }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            shared:
+              - 'shared/**'
+              - 'contracts/**'
+            gateway:
+              - 'gateway/**'
+              - 'shared/**'
+            auth:
+              - 'services/auth-service/**'
+              - 'shared/**'
+            order:
+              - 'services/order-service/**'
+              - 'shared/**'
+              - 'contracts/**'
+            payment:
+              - 'services/payment-service/**'
+              - 'shared/**'
+            notification:
+              - 'services/notification-service/**'
+              - 'shared/**'
+            k8s:
+              - 'deploy/k8s/**'
+
+  test-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Syntax check all JavaScript sources
+        run: |
+          find shared gateway services -name "*.js" -not -path "*/node_modules/*" -print0 | xargs -0 -n1 node --check
+
+      - name: Install service dependencies & run unit tests
+        run: |
+          node --test shared/logger/logger.test.js shared/metrics/metrics.test.js
+          (cd services/order-service && npm install --omit=dev && NODE_ENV=test npm test)
+          (cd services/payment-service && npm install --omit=dev && NODE_ENV=test npm test)
+          (cd services/notification-service && npm install --omit=dev && NODE_ENV=test npm test)
+
+      - name: Validate Docker Compose configs
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
+
+  build-images:
+    needs: [detect-changes, test-and-lint]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-gateway
+            dockerfile: gateway/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.gateway }}
+          - service: auth-service
+            dockerfile: services/auth-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.auth }}
+          - service: order-service
+            dockerfile: services/order-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.order }}
+          - service: payment-service
+            dockerfile: services/payment-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.payment }}
+          - service: notification-service
+            dockerfile: services/notification-service/Dockerfile
+            changed: ${{ needs.detect-changes.outputs.notification }}
+    steps:
+      - name: Skip unchanged service
+        if: matrix.changed != 'true' && github.event_name == 'pull_request'
+        run: echo "No changes for ${{ matrix.service }}, skipping build."
+
+      - uses: actions/checkout@v4
+        if: matrix.changed == 'true' || github.event_name == 'push'
+
+      - uses: docker/setup-buildx-action@v3
+        if: matrix.changed == 'true' || github.event_name == 'push'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push on main) Docker image tagged with Git SHA
+        if: matrix.changed == 'true' || github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ghcr.io/${{ github.repository }}/${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  validate-k8s:
+    needs: [detect-changes, test-and-lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Kubernetes YAML syntax
+        run: |
+          python3 -c "
+          import glob, yaml
+          for path in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
+              with open(path) as f:
+                  docs = list(yaml.safe_load_all(f))
+              assert docs, f'Empty YAML: {path}'
+              print('VALID:', path, f'({len(docs)} docs)')
+          "

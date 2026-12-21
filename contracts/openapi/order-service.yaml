@@ -1,0 +1,85 @@
+openapi: 3.0.3
+info:
+  title: Order Service API
+  version: 1.0.0
+  description: Order creation, Saga orchestration, and lifecycle management (Dev 2)
+servers:
+  - url: http://localhost:8000/api/orders
+    description: Via API Gateway
+paths:
+  /:
+    post:
+      summary: Create a new order
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [productId, quantity, unitPrice]
+                    properties:
+                      productId: { type: string }
+                      quantity: { type: integer, minimum: 1 }
+                      unitPrice: { type: number, minimum: 0 }
+      responses:
+        "201": { description: Order created (PENDING) }
+        "200": { description: Idempotent replay of existing order }
+        "400": { description: Validation error }
+        "409": { description: Out of stock / reservation failed }
+    get:
+      summary: List orders for authenticated user
+      responses:
+        "200": { description: List of orders }
+  /{id}:
+    get:
+      summary: Get single order by ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Order details }
+        "400": { description: Invalid order ID }
+        "404": { description: Order not found }
+  /{id}/status:
+    patch:
+      summary: Transition order status (ADMIN only — PAID -> SHIPPED -> DELIVERED / CANCELLED)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [PAID, SHIPPED, DELIVERED, CANCELLED]
+      responses:
+        "200": { description: Status updated }
+        "403": { description: Admin role required }
+        "409": { description: Invalid state transition }
+  /health:
+    get:
+      summary: Service readiness/liveness probe
+      responses:
+        "200": { description: Healthy }
+        "503": { description: Unhealthy }
