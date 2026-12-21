@@ -23,6 +23,7 @@
 </p>
 
 <p align="center">
+  <a href="docs/PROJECT_GUIDE.md">📖 Plain-English Guide</a> •
   <a href="#-system-architecture">Architecture</a> •
   <a href="#-key-engineering-highlights">Highlights</a> •
   <a href="#-service--port-map">Services & Ports</a> •
