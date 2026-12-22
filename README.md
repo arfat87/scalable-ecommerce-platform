@@ -39,6 +39,8 @@
 
 ## 📌 Overview
 
+> Based on the roadmap.sh project challenge: https://roadmap.sh/projects/scalable-ecommerce-platform
+
 This monorepo implements a **scalable, fault-tolerant e-commerce platform** designed around clean domain boundaries and the **Database-per-Service** pattern. Every external request enters through a hardened **API Gateway** (JWT Auth, Redis Rate Limiting, Circuit Breakers, Correlation ID injection, and dynamic Consul routing), while internal checkout transactions coordinate real-time **gRPC stock reservation** and **RabbitMQ Saga choreography** with automatic compensating rollbacks on payment failure.
 
 ---
